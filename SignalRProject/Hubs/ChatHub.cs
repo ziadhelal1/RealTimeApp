@@ -11,9 +11,8 @@ namespace SignalRProject.Hubs
         private readonly ChatDbContext _db;
         private readonly ILogger<ChatHub> _logger;
 
-        
+        // User tracking dictionaries
         private static readonly Dictionary<string, string> ConnectedUsers = new();
-        
         private static readonly Dictionary<string, List<string>> UserGroups = new();
 
         public ChatHub(ChatDbContext db, ILogger<ChatHub> logger)
@@ -22,16 +21,19 @@ namespace SignalRProject.Hubs
             _logger = logger;
         }
 
-        // Register username when client connects
+        // Handle user login
         public async Task<UserGroupsAndMessageHistory> Register(string username)
         {
             var userInDb = await _db.Users.FirstOrDefaultAsync(u => u.UserName == username);
+
+            // Create or update user
             if (userInDb == null)
             {
-                userInDb = new User {
+                userInDb = new User
+                {
                     UserName = username,
                     ConnectionId = Context.ConnectionId,
-                    IsOnline = true ,
+                    IsOnline = true,
                     ConnectedAt = DateTime.Now
                 };
                 _db.Users.Add(userInDb);
@@ -43,24 +45,22 @@ namespace SignalRProject.Hubs
                 userInDb.ConnectedAt = DateTime.Now;
             }
             await _db.SaveChangesAsync();
-            //update Dict
+
+            // Track connection
             if (!ConnectedUsers.ContainsKey(Context.ConnectionId))
                 ConnectedUsers.Add(Context.ConnectionId, username);
 
-
-            //fetch data
-
-            //1. fetch Groups Per user
-
+            // Get user groups
             var userGroups = await _db.GroupMembers
-            .Where(gm => gm.User.UserName==username) 
-            .Select(gm => gm.Group.Name)
-            .Distinct()
-            .ToListAsync();
-            // 2. Fetch Last 20 Public Messages 
+                .Where(gm => gm.User.UserName == username)
+                .Select(gm => gm.Group.Name)
+                .Distinct()
+                .ToListAsync();
+
+            // Get public history
             var history = await _db.Messages
-                .Include(m=>m.Sender)
-                .Where(m => m.GroupId == null)
+                .Include(m => m.Sender)
+                .Where(m => m.GroupId == null && m.ReceiverId == null)
                 .OrderByDescending(m => m.SentAt)
                 .Take(20)
                 .OrderBy(m => m.SentAt)
@@ -72,60 +72,65 @@ namespace SignalRProject.Hubs
                 })
                 .ToListAsync();
 
-            // 3.fetch online Users
+            // Get online users
             var onlineUsers = await _db.Users
-                                .Where(u => u.IsOnline)
-                                .Select(u => u.UserName)
-                                .Distinct()
-                                .ToListAsync();
-            _logger.LogInformation($"{username} connected with {Context.ConnectionId}");
+                .Where(u => u.IsOnline)
+                .Select(u => u.UserName)
+                .Distinct()
+                .ToListAsync();
 
+            _logger.LogInformation($"{username} connected");
 
+            // Notify clients
             await Clients.Caller.SendAsync("Registered", username);
             await Clients.All.SendAsync("UserConnected", username);
             await Clients.All.SendAsync("OnlineUsers", onlineUsers);
+
             return new UserGroupsAndMessageHistory
             {
-
                 MessageHistory = history,
                 UserGroups = userGroups
             };
         }
 
+        // Send public message
         public async Task Send(string userName, string body)
         {
-            
             var user = await _db.Users.FirstOrDefaultAsync(u => u.UserName == userName);
             var sentAt = DateTime.Now;
 
             if (user == null) return;
 
+            // Broadcast to others
             await Clients.Others.SendAsync("ReciveMessage", userName, body, sentAt.ToString("hh:mm:ss tt"));
 
+            // Save to database
             var msg = new Message
             {
                 SenderId = user.Id,
                 Body = body,
                 SentAt = sentAt
-
             };
             _db.Messages.Add(msg);
             await _db.SaveChangesAsync();
         }
 
+        // Join chat group
         public async Task<List<MessageDto>> JoinGroup(string groupName, string username)
         {
-            // Check if group exists
             var group = await _db.Groups.FirstOrDefaultAsync(g => g.Name == groupName);
             var user = await _db.Users.FirstOrDefaultAsync(u => u.UserName == username);
+
+            // Create group if new
             if (group == null)
             {
                 group = new Group { Name = groupName, CreatedAt = DateTime.Now };
                 _db.Groups.Add(group);
                 await _db.SaveChangesAsync();
             }
-            
-            var isMember=await _db.GroupMembers.AnyAsync(gm=>gm.UserId==user.Id && gm.GroupId==group.Id);
+
+            // Add user to group
+            var isMember = await _db.GroupMembers.AnyAsync(gm => gm.UserId == user.Id && gm.GroupId == group.Id);
             if (!isMember && user != null)
             {
                 _db.GroupMembers.Add(new GroupMember
@@ -137,38 +142,35 @@ namespace SignalRProject.Hubs
                 await _db.SaveChangesAsync();
             }
 
-
+            // SignalR group join
             await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
-
-           
             await Clients.OthersInGroup(groupName).SendAsync("NewMemberJoin", username, groupName);
-            var groupHistory = await _db.Messages
-                .Include(m=>m.Sender)
-               .Where(m => m.GroupId == group.Id)
-               .OrderByDescending(m => m.SentAt)
-               .Take(20)
-               .OrderBy(m => m.SentAt)
-               .Select(m => new MessageDto
-               {
-                   UserName = m.Sender.UserName,
-                   Body = m.Body,
-                   SentAt = m.SentAt.ToString("hh:mm:ss tt")
-               })
-               .ToListAsync();
-            return groupHistory;
+
+            // Get group history
+            return await _db.Messages
+                .Include(m => m.Sender)
+                .Where(m => m.GroupId == group.Id)
+                .OrderByDescending(m => m.SentAt)
+                .Take(20)
+                .OrderBy(m => m.SentAt)
+                .Select(m => new MessageDto
+                {
+                    UserName = m.Sender.UserName,
+                    Body = m.Body,
+                    SentAt = m.SentAt.ToString("hh:mm:ss tt")
+                })
+                .ToListAsync();
         }
 
-
+        // Send group message
         public async Task SendToGroup(string groupName, string userName, string body)
         {
             var group = await _db.Groups.FirstOrDefaultAsync(g => g.Name == groupName);
             var user = await _db.Users.FirstOrDefaultAsync(u => u.UserName == userName);
-            if (group == null || user==null)
-            {
-                await Clients.Caller.SendAsync("Error", "Group does not exist");
-                return;
-            }
 
+            if (group == null || user == null) return;
+
+            // Save group message
             var msg = new Message
             {
                 SenderId = user.Id,
@@ -178,31 +180,29 @@ namespace SignalRProject.Hubs
             };
 
             _db.Messages.Add(msg);
-            await _db.SaveChangesAsync();   
+            await _db.SaveChangesAsync();
 
-            await Clients.OthersInGroup(groupName).SendAsync("ReciveMessageFromGroup", userName, body,msg.SentAt.ToString("hh:mm:ss tt"),groupName);
+            // Notify group members
+            await Clients.OthersInGroup(groupName).SendAsync("ReciveMessageFromGroup", userName, body, msg.SentAt.ToString("hh:mm:ss tt"), groupName);
         }
 
+        // Send private message
         public async Task SendPrivateMessage(string receiverName, string message)
         {
-            // 1. Get the sender's username from our local dictionary
             if (!ConnectedUsers.TryGetValue(Context.ConnectionId, out var senderName)) return;
 
-            // 2. Fetch sender and receiver from Database to get their IDs
             var sender = await _db.Users.FirstOrDefaultAsync(u => u.UserName == senderName);
             var receiver = await _db.Users.FirstOrDefaultAsync(u => u.UserName == receiverName);
 
-            // 3. If the receiver exists, proceed with saving and sending
             if (receiver != null && sender != null)
             {
                 var sentAt = DateTime.Now;
 
-                // 4. save the private message to the Database
+                // Save private message
                 var msg = new Message
                 {
                     SenderId = sender.Id,
-                    // link the message to the specific receiver
-                    ReceiverId = receiver.Id, 
+                    ReceiverId = receiver.Id,
                     Body = message,
                     SentAt = sentAt
                 };
@@ -210,61 +210,40 @@ namespace SignalRProject.Hubs
                 _db.Messages.Add(msg);
                 await _db.SaveChangesAsync();
 
-                // 5. Send the message ONLY to the receiver's specific ConnectionId
-                // We also send it back to the Caller (sender) so it appears in their own chat window
+                // Send to receiver
                 await Clients.Client(receiver.ConnectionId).SendAsync("ReceivePrivateMessage", senderName, message, sentAt.ToString("hh:mm:ss tt"));
-               // await Clients.Caller.SendAsync("ReceivePrivateMessage", senderName, message, sentAt.ToString("hh:mm:ss tt"));
-            }
-            else
-            {
-                // Optional: Notify the sender if the receiver is not found or offline
-                await Clients.Caller.SendAsync("Error", "User is not available.");
             }
         }
 
-
+        // Handle user disconnect
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
             if (ConnectedUsers.TryGetValue(Context.ConnectionId, out var username))
             {
                 ConnectedUsers.Remove(Context.ConnectionId);
-                UserGroups.Remove(Context.ConnectionId);
 
-                // update DB
-                var userConn = _db.Users
-                                       .FirstOrDefault(u => u.ConnectionId == Context.ConnectionId);
+                // Set user offline
+                var userConn = _db.Users.FirstOrDefault(u => u.ConnectionId == Context.ConnectionId);
                 if (userConn != null)
                 {
                     userConn.IsOnline = false;
                     await _db.SaveChangesAsync();
                 }
 
-                _logger.LogInformation($"{username} disconnected");
+                // Notify all users
                 await Clients.All.SendAsync("UserDisconnected", username);
-
-                // Broadcast updated online users list to all clients
                 var onlineUsers = await _db.Users
-                                    .Where(u => u.IsOnline)
-                                    .Select(u => u.UserName)
-                                    .Distinct()
-                                    .ToListAsync();
+                    .Where(u => u.IsOnline)
+                    .Select(u => u.UserName)
+                    .Distinct()
+                    .ToListAsync();
                 await Clients.All.SendAsync("OnlineUsers", onlineUsers);
             }
 
             await base.OnDisconnectedAsync(exception);
         }
 
-        // Optional: allow clients to request the current online users
-        public async Task<List<string>> GetOnlineUsers()
-        {
-            return await _db.Users
-                        .Where(u => u.IsOnline)
-                        .Select(u => u.UserName)
-                        .Distinct()
-                        .ToListAsync();
-        }
-
-
+        // Start typing status
         public async Task StartTyping(string username, string groupName = null)
         {
             if (string.IsNullOrEmpty(groupName))
@@ -273,6 +252,7 @@ namespace SignalRProject.Hubs
                 await Clients.OthersInGroup(groupName).SendAsync("UserTyping", username, groupName);
         }
 
+        // Stop typing status
         public async Task StopTyping(string username, string groupName = null)
         {
             if (string.IsNullOrEmpty(groupName))
@@ -280,13 +260,14 @@ namespace SignalRProject.Hubs
             else
                 await Clients.OthersInGroup(groupName).SendAsync("UserStoppedTyping", username, groupName);
         }
+
+        // Load private history
         public async Task<List<MessageDto>> GetPrivateHistory(string otherUser)
         {
             if (!ConnectedUsers.TryGetValue(Context.ConnectionId, out var currentUserName))
                 return new List<MessageDto>();
 
-          
-            var history = await _db.Messages
+            return await _db.Messages
                 .Where(m => (m.Sender.UserName == currentUserName && m.Receiver.UserName == otherUser) ||
                             (m.Sender.UserName == otherUser && m.Receiver.UserName == currentUserName))
                 .OrderBy(m => m.SentAt)
@@ -297,9 +278,6 @@ namespace SignalRProject.Hubs
                     SentAt = m.SentAt.ToString("hh:mm:ss tt")
                 })
                 .ToListAsync();
-
-            return history;
         }
-
     }
 }
