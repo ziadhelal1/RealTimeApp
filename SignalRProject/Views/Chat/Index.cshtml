@@ -1,0 +1,257 @@
+﻿<style>
+    /* 1. Main Wrapper Setup */
+    .chat-wrapper {
+        width: calc(100vw - 100px) !important;
+        margin-left: calc(50% - 50vw + 50px) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        height: 85vh !important;
+        background: white !important;
+        border: 1px solid #dee2e6 !important;
+        border-radius: 8px !important;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.05) !important;
+        margin-bottom: 50px !important;
+        overflow: hidden !important;
+    }
+
+        /* 2. Header & Status */
+        .chat-wrapper .header {
+            background: #2c3e50;
+            color: white;
+            padding: 10px 25px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0 !important;
+            min-height: 60px !important;
+        }
+
+    #connStatus {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 4px 15px !important;
+        min-width: 100px !important;
+        height: 26px !important;
+        border-radius: 20px !important;
+        font-size: 11px !important;
+        font-weight: bold !important;
+        text-transform: uppercase !important;
+        color: white !important;
+        line-height: 1 !important;
+        border: 1px solid rgba(255,255,255,0.3) !important;
+    }
+
+    .status-online {
+        background-color: #28a745 !important;
+    }
+
+    .status-offline {
+        background-color: #dc3545 !important;
+    }
+
+    /* 3. Tabs Logic */
+    .tabs-bar {
+        display: flex;
+        background: #f8f9fa;
+        border-bottom: 2px solid #eee;
+        flex-shrink: 0;
+    }
+
+    .tab-btn {
+        flex: 1;
+        padding: 15px;
+        border: none;
+        background: none;
+        cursor: pointer;
+        font-weight: 600;
+        color: #666;
+    }
+
+        .tab-btn.active {
+            color: #007bff;
+            border-bottom: 3px solid #007bff;
+            background: #fff;
+        }
+
+    .tab-content {
+        display: none; /* Default Hidden */
+        flex-direction: column;
+        flex-grow: 1; /* Take all available space */
+        overflow: hidden;
+        background: #fff;
+    }
+
+        .tab-content.active {
+            display: flex !important; /* Show active as Flex */
+        }
+
+    /* 4. Chat Area & Messages - THE FIX IS HERE */
+    .chat-area {
+        display: flex !important;
+        flex-direction: column !important;
+        flex-grow: 1 !important;
+        height: 100% !important; /* Ensure it fills tab-content */
+        padding: 15px;
+    }
+
+    .messages-list {
+        flex-grow: 1 !important; /* Push input to bottom */
+        overflow-y: auto !important;
+        border: 1px solid #f0f0f0;
+        padding: 15px;
+        list-style: none;
+        margin-bottom: 10px;
+        background: #fdfdfd;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+        /* 5. Messages Styling */
+        .messages-list li {
+            max-width: 75%;
+            padding: 10px 15px;
+            border-radius: 15px;
+            line-height: 1.4;
+        }
+
+            .messages-list li.me {
+                align-self: flex-end;
+                background: #007bff;
+                color: white;
+                border-radius: 15px 15px 2px 15px;
+                box-shadow: 2px 2px 5px rgba(0,0,0,0.1);
+            }
+
+            .messages-list li.other {
+                align-self: flex-start;
+                background: #e9ecef;
+                color: #333;
+                border-radius: 15px 15px 15px 2px;
+            }
+
+            .messages-list li.system-msg {
+                align-self: center;
+                background: #f1f1f1;
+                color: #777;
+                font-size: 0.85em;
+            }
+
+    /* 6. Inputs */
+    .input-group {
+        flex-shrink: 0 !important;
+        display: flex;
+        gap: 10px;
+        background: white;
+        padding: 5px 0;
+    }
+
+    input[type="text"] {
+        flex: 1;
+        padding: 12px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+    }
+
+    button {
+        padding: 10px 20px;
+        background: #007bff;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-weight: bold;
+    }
+
+
+
+    .group-link-btn {
+        width: 100%;
+        text-align: left;
+        background: #f8f9fa;
+        color: #333;
+        border: 1px solid #ddd;
+        margin-bottom: 5px;
+        padding: 10px 15px;
+        transition: 0.3s;
+    }
+
+        .group-link-btn:hover {
+            background: #007bff;
+            color: white;
+        }
+
+    .active-group {
+        border: 2px solid #007bff !important;
+        background: #fff;
+        padding: 15px;
+        border-radius: 10px;
+        margin-top: 15px;
+    }
+
+    
+</style>
+
+<div class="chat-wrapper">
+    <div class="header">
+        <h2 style="margin:0; font-size: 1.5rem;">SignalR Pro Chat</h2>
+        <div class="user-status">
+            <span>Welcome, <strong id="currentUserDisplay"></strong></span>
+            <span id="connStatus">Connecting...</span>
+        </div>
+    </div>
+
+    <div class="tabs-bar">
+        <button class="tab-btn active" onclick="openTab(event, 'publicSection')">Public Chat</button>
+        <button class="tab-btn" onclick="openTab(event, 'groupsSection')">My Groups</button>
+        <button class="tab-btn" onclick="openTab(event, 'onlineSection')">Online Users</button>
+        <button id="privateTabBtn" class="tab-btn" style="display:none;" onclick="openTab(event, 'privateSection')">Private Chat</button>
+    </div>
+
+    <div id="publicSection" class="tab-content active">
+        <div class="chat-area">
+            <ul id="conversation" class="messages-list"></ul>
+            <div class="input-group">
+                <input type="text" id="messageInp" placeholder="Write something to everyone..." />
+                <button id="sendMessageBtn">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="groupsSection" class="tab-content">
+        <div style="padding: 20px; display: flex; flex-direction: column; height: 100%;">
+            <div class="input-group">
+                <input type="text" id="groupNameInp" placeholder="Enter Group Name..." />
+                <button id="joinGroupBtn">Join / Create</button>
+            </div>
+            <hr />
+            <div id="joinedGroupsContainer" style="flex-grow:1; overflow-y:auto;">
+                <p class="empty-msg" style="text-align:center; color:#999; margin-top:20px;">You haven't joined any groups yet.</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="onlineSection" class="tab-content">
+        <div style="padding: 20px;">
+            <h3 style="margin-bottom:15px; color:#2c3e50;">Online Now</h3>
+            <ul id="onlineUsersList" class="user-list" style="list-style:none; padding:0;"></ul>
+        </div>
+    </div>
+    <div id="privateSection" class="tab-content">
+        <div class="chat-area">
+            <div style="background:#f8f9fa; padding:10px; border-bottom:1px solid #eee; display:flex; justify-content:space-between;">
+                <span>Chatting with: <strong id="privateChatName">None</strong></span>
+                <button onclick="closePrivateChat()" style="padding:2px 10px; background:#dc3545;">Close X</button>
+            </div>
+            <ul id="privateMessagesList" class="messages-list"></ul>
+            <div class="input-group">
+                <input type="text" id="privateMessageInp" placeholder="Type a private message..." />
+                <button id="sendPrivateBtn">Send Private</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="~/lib/signalr.js/signalr.js/signalr.min.js"></script>
+<script src="~/js/Chat.js"></script>
